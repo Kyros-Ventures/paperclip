@@ -129,6 +129,7 @@ import {
   RECOVERY_ORIGIN_KINDS,
   FINISH_SUCCESSFUL_RUN_HANDOFF_REASON,
   SUCCESSFUL_RUN_MISSING_STATE_REASON,
+  DEFERRED_WAKE_PROMOTION_CONTEXT_KEY,
   RUN_LIVENESS_CONTINUATION_REASON,
   buildRunLivenessContinuationIdempotencyKey,
   buildFinishSuccessfulRunHandoffIdempotencyKey,
@@ -8394,6 +8395,7 @@ export function heartbeatService(db: Db, options: HeartbeatServiceOptions = {}) 
         }
 
         const promotedContextSeed: Record<string, unknown> = { ...deferredContextSeed };
+        promotedContextSeed[DEFERRED_WAKE_PROMOTION_CONTEXT_KEY] = true;
         if (activePauseHold) {
           promotedContextSeed.treeHoldInteraction = true;
           promotedContextSeed.activeTreeHold = {
