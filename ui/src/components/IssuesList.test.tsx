@@ -1286,49 +1286,61 @@ describe("IssuesList", () => {
   });
 
   it("requests more server issues after scrolling past the rendered rows", async () => {
-    const visibleIssues = Array.from({ length: 100 }, (_, index) =>
-      createIssue({
-        id: `issue-${index + 1}`,
-        identifier: `PAP-${index + 1}`,
-        title: `Issue ${index + 1}`,
-      }),
-    );
-    const onLoadMoreIssues = vi.fn();
-    setDocumentScrollMetrics({ innerHeight: 2000, scrollY: 0, scrollHeight: 1000 });
+    // Mock requestAnimationFrame to fire via setTimeout(0) so the initial
+    // server-fill scroll check flushes deterministically. The real rAF (~16ms)
+    // races with the synchronous `expect` under full-suite load, causing
+    // "expected spy to be called 1 times, but got 0 times" (TEC-50).
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+      window.setTimeout(() => callback(performance.now()), 0)) as typeof window.requestAnimationFrame;
 
-    const { root } = renderWithQueryClient(
-      <IssuesList
-        issues={visibleIssues}
-        agents={[]}
-        projects={[]}
-        viewStateKey="paperclip:test-issues"
-        hasMoreIssues
-        onLoadMoreIssues={onLoadMoreIssues}
-        onUpdateIssue={() => undefined}
-      />,
-      container,
-    );
+    try {
+      const visibleIssues = Array.from({ length: 100 }, (_, index) =>
+        createIssue({
+          id: `issue-${index + 1}`,
+          identifier: `PAP-${index + 1}`,
+          title: `Issue ${index + 1}`,
+        }),
+      );
+      const onLoadMoreIssues = vi.fn();
+      setDocumentScrollMetrics({ innerHeight: 2000, scrollY: 0, scrollHeight: 1000 });
 
-    await waitForAssertion(() => {
-      expect(container.querySelectorAll('[data-testid="issue-row"]')).toHaveLength(100);
-    });
-    await flush();
-    expect(onLoadMoreIssues).toHaveBeenCalledTimes(1);
-    await flush();
-    expect(onLoadMoreIssues).toHaveBeenCalledTimes(1);
+      const { root } = renderWithQueryClient(
+        <IssuesList
+          issues={visibleIssues}
+          agents={[]}
+          projects={[]}
+          viewStateKey="paperclip:test-issues"
+          hasMoreIssues
+          onLoadMoreIssues={onLoadMoreIssues}
+          onUpdateIssue={() => undefined}
+        />,
+        container,
+      );
 
-    act(() => {
-      setDocumentScrollMetrics({ innerHeight: 600, scrollY: 1500, scrollHeight: 2000 });
-      window.dispatchEvent(new Event("scroll"));
-    });
+      await waitForAssertion(() => {
+        expect(container.querySelectorAll('[data-testid="issue-row"]')).toHaveLength(100);
+      });
+      await flush();
+      expect(onLoadMoreIssues).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(onLoadMoreIssues).toHaveBeenCalledTimes(1);
 
-    await waitForAssertion(() => {
-      expect(onLoadMoreIssues).toHaveBeenCalledTimes(2);
-    });
+      act(() => {
+        setDocumentScrollMetrics({ innerHeight: 600, scrollY: 1500, scrollHeight: 2000 });
+        window.dispatchEvent(new Event("scroll"));
+      });
 
-    act(() => {
-      root.unmount();
-    });
+      await waitForAssertion(() => {
+        expect(onLoadMoreIssues).toHaveBeenCalledTimes(2);
+      });
+
+      act(() => {
+        root.unmount();
+      });
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+    }
   });
 
   it("skips deferred row sizing for expanded parent rows with visible children", async () => {
