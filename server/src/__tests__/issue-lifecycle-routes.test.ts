@@ -30,13 +30,19 @@ const mockIssueService = vi.hoisted(() => ({
   listComments: vi.fn(),
   getComment: vi.fn(),
   getCommentCursor: vi.fn(),
-  assertCheckoutOwner: vi.fn(),
+  assertCheckoutOwner: vi.fn(async () => ({ adoptedFromRunId: null })),
   listAttachments: vi.fn(),
+  getRelationSummaries: vi.fn(async () => ({ blockedBy: [], blocks: [], children: [] })),
+  listBlockerAttention: vi.fn(async () => new Map()),
+  listProductivityReviews: vi.fn(async () => new Map()),
+  getCurrentScheduledRetry: vi.fn(async () => null),
+  listWakeableBlockedDependents: vi.fn(async () => []),
 }));
 
 const mockAccessService = vi.hoisted(() => ({
   canUser: vi.fn(),
   hasPermission: vi.fn(),
+  decide: vi.fn(async () => ({ allowed: true, explanation: "" })),
 }));
 
 const mockHeartbeatService = vi.hoisted(() => ({
@@ -48,6 +54,10 @@ const mockHeartbeatService = vi.hoisted(() => ({
 }));
 
 const mockAgentService = vi.hoisted(() => ({
+  getById: vi.fn(),
+}));
+
+const mockCompanyService = vi.hoisted(() => ({
   getById: vi.fn(),
 }));
 
@@ -83,17 +93,49 @@ const mockLogActivity = vi.hoisted(() => vi.fn());
 vi.mock("../services/index.js", () => ({
   accessService: () => mockAccessService,
   agentService: () => mockAgentService,
+  companyService: () => mockCompanyService,
+  companySearchService: () => ({}),
   createDependencyGraphService: () => ({}),
   documentService: () => mockDocumentService,
   executionWorkspaceService: () => mockExecutionWorkspaceService,
   goalService: () => mockGoalService,
   heartbeatService: () => mockHeartbeatService,
-  issueApprovalService: () => ({}),
+  issueApprovalService: () => ({
+    listApprovalsForIssue: vi.fn(async () => []),
+    link: vi.fn(async () => undefined),
+    unlink: vi.fn(async () => undefined),
+  }),
+  issueRecoveryActionService: () => ({
+    getActiveForIssue: vi.fn(async () => null),
+    resolveActiveForIssue: vi.fn(async () => null),
+    listActiveForIssues: vi.fn(async () => new Map()),
+  }),
+  issueReferenceService: () => ({
+    syncIssue: vi.fn(async () => undefined),
+    syncDocument: vi.fn(async () => undefined),
+    syncComment: vi.fn(async () => undefined),
+    deleteDocumentSource: vi.fn(async () => undefined),
+    listIssueReferenceSummary: vi.fn(async () => ({ outbound: [], inbound: [] })),
+    diffIssueReferenceSummary: vi.fn(() => ({
+      addedReferencedIssues: [],
+      removedReferencedIssues: [],
+      currentReferencedIssues: [],
+    })),
+    emptySummary: vi.fn(() => ({ outbound: [], inbound: [] })),
+  }),
+  issueThreadInteractionService: () => ({
+    listForIssue: vi.fn(async () => []),
+    expireRequestConfirmationsSupersededByComment: vi.fn(async () => []),
+    expireStaleRequestConfirmationsForIssueDocument: vi.fn(async () => []),
+  }),
   issueService: () => mockIssueService,
   logActivity: mockLogActivity,
   projectService: () => mockProjectService,
   routineService: () => mockRoutineService,
   workProductService: () => mockWorkProductService,
+  ISSUE_LIST_DEFAULT_LIMIT: 500,
+  ISSUE_LIST_MAX_LIMIT: 1000,
+  clampIssueListLimit: (limit: number) => Math.min(1000, Math.max(1, Math.floor(limit))),
 }));
 
 vi.mock("../services/notifications.js", () => ({
@@ -106,6 +148,53 @@ vi.mock("../services/issue-assignment-wakeup.js", () => ({
 
 vi.mock("../services/outbound-webhook.js", () => ({
   notifyAgent: vi.fn(async () => undefined),
+}));
+
+vi.mock("../services/workflow.js", () => ({
+  createWorkflowService: () => ({}),
+}));
+
+vi.mock("../services/execution-workspaces.js", () => ({
+  executionWorkspaceService: () => ({}),
+}));
+
+vi.mock("../services/feedback.js", () => ({
+  feedbackService: () => ({}),
+}));
+
+vi.mock("../services/instance-settings.js", () => ({
+  instanceSettingsService: () => ({}),
+}));
+
+vi.mock("../services/environments.js", () => ({
+  environmentService: () => ({}),
+}));
+
+vi.mock("../services/company-search-rate-limit.js", () => ({
+  createCompanySearchRateLimiter: () => ({
+    consume: () => ({ allowed: true, remaining: 100 }),
+  }),
+  recordCompanySearchRequest: vi.fn(async () => undefined),
+}));
+
+vi.mock("../services/issue-execution-policy.js", () => ({
+  getIssueExecutionPolicy: vi.fn(async () => null),
+  resolveExecutionWorkspaceForIssue: vi.fn(async () => null),
+  normalizeIssueExecutionPolicy: vi.fn(() => null),
+  parseIssueExecutionState: vi.fn(() => null),
+  redactIssueMonitorExternalRef: vi.fn(() => null),
+  setIssueExecutionPolicyMonitorScheduledBy: vi.fn((policy: unknown) => policy),
+  applyIssueExecutionPolicyTransition: vi.fn(() => ({ patch: {} })),
+  stripMonitorFromExecutionPolicy: vi.fn((policy: unknown) => policy),
+  assigneePrincipal: vi.fn(() => null),
+  buildInitialIssueMonitorFields: vi.fn(() => ({})),
+  buildIssueMonitorTriggeredPatch: vi.fn(() => ({})),
+  buildIssueMonitorClearedPatch: vi.fn(() => ({})),
+  REDACTED_ISSUE_MONITOR_EXTERNAL_REF: "[redacted]",
+}));
+
+vi.mock("../services/execution-workspace-policy.js", () => ({
+  parseIssueExecutionWorkspaceSettings: vi.fn(() => ({})),
 }));
 
 const COMPANY_ID = "11111111-1111-4111-8111-111111111111";
@@ -147,6 +236,20 @@ function boardActor() {
   };
 }
 
+function createDbMock() {
+  const chain: any = {
+    select: () => chain,
+    from: () => chain,
+    where: () => chain,
+    orderBy: () => chain,
+    limit: () => chain,
+    leftJoin: () => chain,
+    innerJoin: () => chain,
+    then: (resolve: (v: unknown[]) => unknown) => Promise.resolve([]).then(resolve),
+  };
+  return chain;
+}
+
 function createApp(actor = boardActor()) {
   const app = express();
   app.use(express.json());
@@ -154,12 +257,13 @@ function createApp(actor = boardActor()) {
     (req as any).actor = actor;
     next();
   });
-  app.use("/api", issueRoutes({} as any, {} as any));
+  app.use("/api", issueRoutes(createDbMock(), {} as any));
   app.use(errorHandler);
   return app;
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   mockIssueService.getByIdentifier.mockResolvedValue(null);
   mockIssueService.findMentionedAgents.mockResolvedValue([]);
   mockIssueService.findMentionedProjectIds.mockResolvedValue([]);
@@ -473,6 +577,7 @@ describe("issue lifecycle: comments", () => {
       ISSUE_ID,
       "Looks good",
       expect.objectContaining({ userId: "local-board" }),
+      expect.objectContaining({ authorType: "user" }),
     );
   });
 
