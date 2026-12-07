@@ -74,6 +74,7 @@ const mockAccessService = vi.hoisted(() => ({
   ensureMembership: vi.fn(),
   listPrincipalGrants: vi.fn(),
   setPrincipalPermission: vi.fn(),
+  decide: vi.fn(),
 }));
 
 const mockHeartbeatService = vi.hoisted(() => ({
@@ -82,6 +83,8 @@ const mockHeartbeatService = vi.hoisted(() => ({
   cancelActiveForAgent: vi.fn(),
   cancelRun: vi.fn(),
   getRun: vi.fn(),
+  getRetryExhaustedReason: vi.fn(),
+  buildRunOutputSilence: vi.fn(),
   list: vi.fn(),
   listEvents: vi.fn(),
   readLog: vi.fn(),
@@ -174,13 +177,17 @@ const localBoardActor = {
 };
 
 beforeEach(() => {
+  vi.clearAllMocks();
   mockAgentService.getById.mockResolvedValue(baseAgent);
   mockAgentService.getChainOfCommand.mockResolvedValue([]);
   mockAccessService.getMembership.mockResolvedValue(null);
   mockAccessService.listPrincipalGrants.mockResolvedValue([]);
-  mockHeartbeatService.invoke.mockResolvedValue(baseRun);
+  mockAccessService.decide.mockResolvedValue({ allowed: true });
+  mockHeartbeatService.wakeup.mockResolvedValue(baseRun);
   mockHeartbeatService.cancelRun.mockResolvedValue({ ...baseRun, status: "cancelled" });
   mockHeartbeatService.getRun.mockResolvedValue(baseRun);
+  mockHeartbeatService.getRetryExhaustedReason.mockResolvedValue(null);
+  mockHeartbeatService.buildRunOutputSilence.mockResolvedValue(null);
   mockHeartbeatService.list.mockResolvedValue([baseRun]);
   mockHeartbeatService.listEvents.mockResolvedValue([]);
   mockHeartbeatService.readLog.mockResolvedValue({ bytesRead: 0, content: "", offset: 0, eof: true });
@@ -203,12 +210,15 @@ describe("heartbeat: invoke", () => {
 
     expect(res.status).toBe(202);
     expect(res.body).toMatchObject({ id: RUN_ID, status: "queued" });
-    expect(mockHeartbeatService.invoke).toHaveBeenCalledWith(
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
       AGENT_ID,
-      "on_demand",
-      expect.objectContaining({ triggeredBy: "board" }),
-      "manual",
-      expect.objectContaining({ actorType: "user", actorId: "board-user" }),
+      expect.objectContaining({
+        source: "on_demand",
+        triggerDetail: "manual",
+        requestedByActorType: "user",
+        requestedByActorId: "board-user",
+        contextSnapshot: expect.objectContaining({ triggeredBy: "board" }),
+      }),
     );
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.anything(),
@@ -217,7 +227,7 @@ describe("heartbeat: invoke", () => {
   });
 
   it("returns 202 with skipped status when service declines to invoke", async () => {
-    mockHeartbeatService.invoke.mockResolvedValue(null);
+    mockHeartbeatService.wakeup.mockResolvedValue(null);
     const res = await request(createApp(localBoardActor)).post(
       `/api/agents/${AGENT_ID}/heartbeat/invoke`,
     );
