@@ -253,6 +253,20 @@ function resetInboxApiMocks() {
   apiMocks.projectsList.mockResolvedValue([]);
 }
 
+// React Query resolves its queries across multiple microtasks; a single
+// `await Promise.resolve()` is not a reliable flush. Poll until the predicate
+// holds (same pattern as BlockedInboxView.test.tsx) to avoid the intermittent
+// "0 data-inbox-item rows" race.
+async function waitFor(predicate: () => boolean, attempts = 60): Promise<void> {
+  for (let i = 0; i < attempts; i += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+  throw new Error("waitFor predicate did not become true");
+}
+
 describe("Inbox toolbar", () => {
   let container: HTMLDivElement;
 
@@ -313,9 +327,9 @@ describe("Inbox toolbar", () => {
         </QueryClientProvider>,
       );
     });
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitFor(
+      () => container.querySelectorAll("[data-inbox-item]").length >= 2,
+    );
 
     const rows = container.querySelectorAll("[data-inbox-item]");
     expect(rows.length).toBeGreaterThanOrEqual(2);
