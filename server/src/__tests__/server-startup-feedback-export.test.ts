@@ -198,6 +198,10 @@ vi.mock("../auth/better-auth.js", () => ({
   resolveBetterAuthSessionFromHeaders: vi.fn(async () => null),
 }));
 
+vi.mock("../adapters/registry.js", () => ({
+  waitForExternalAdapters: vi.fn(async () => undefined),
+}));
+
 import { startServer } from "../index.ts";
 
 describe("startServer feedback export wiring", () => {
