@@ -19,6 +19,10 @@ export default defineConfig({
       concurrent: false,
       hooks: "list",
     },
+    // embedded-Postgres test files spin up initdb+postgres in beforeAll hooks; the
+    // default 10s hookTimeout flakes under full-suite concurrency (TEC-56). 60s
+    // covers cold initdb while staying far below any pathological hang.
+    hookTimeout: 60000,
     setupFiles: ["./src/__tests__/setup-supertest.ts"],
   },
 });
